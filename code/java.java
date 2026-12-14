@@ -57,7 +57,7 @@ public class Main {
 
     private static final Pattern ID_PATTERN = Pattern.compile("(?:^|[\\s🛑:–—=(]|^id:?|^ид:?)(?:id[:=\\s]*)?(\\d{6,12})(?=[\\s.,;:!?)\\]]|$)", Pattern.CASE_INSENSITIVE | Pattern.MULTILINE);
     private static final Pattern USER_URL_PATTERN = Pattern.compile("tg://user\\?id=(\\d{5,12})", Pattern.CASE_INSENSITIVE);
-    private static final Pattern NEGATIVE_ID_PATTERN = Pattern.compile("[-–—]\\s*(100\\d{9,12})(?=[\\s.,;:!?)\\]]|$)", Pattern.MULTILINE);
+    private static final Pattern NEGATIVE_ID_PATTERN = Pattern.compile("[-–—]\\s*(?:100)?(\\d{9,12})(?=[\\s.,;:!?)\\]]|$)", Pattern.MULTILINE);
 
     private static volatile boolean loaded = false;
     private static volatile boolean fetching = false;
@@ -66,9 +66,12 @@ public class Main {
     private static volatile String lastLog = "";
 
     private static final Set<XC_MethodHook.Unhook> hookRefs = new HashSet<XC_MethodHook.Unhook>();
-    private static final Set<Long> scamUserIds = new HashSet<Long>();
-    private static final Set<Long> scamChatIds = new HashSet<Long>();
-    private static final Set<Long> mutedChats = new HashSet<Long>();
+    private static final Set<Long> scamUserIds = java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<Long, Boolean>());
+    private static final Set<Long> scamChatIds = java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<Long, Boolean>());
+    private static final Set<Long> mutedChats = java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<Long, Boolean>());
+    private static final java.util.concurrent.ConcurrentHashMap<Class<?>, java.util.concurrent.ConcurrentHashMap<String, Object>> fieldCache = new java.util.concurrent.ConcurrentHashMap<Class<?>, java.util.concurrent.ConcurrentHashMap<String, Object>>();
+    private static final Object NO_FIELD = new Object();
+    private static Field fProfileUserId;
 
     private static final WeakHashMap<ProfileActivity, State> states = new WeakHashMap<ProfileActivity, State>();
     private static final WeakHashMap<TextDetailCell, ProfileActivity> scamCells = new WeakHashMap<TextDetailCell, ProfileActivity>();
@@ -130,6 +133,13 @@ public class Main {
         synchronized (warnedChats) {
             warnedChats.clear();
         }
+        synchronized (nameOriginalColors) {
+            nameOriginalColors.clear();
+            layoutScamMap.clear();
+        }
+        scamUserIds.clear();
+        scamChatIds.clear();
+        mutedChats.clear();
         loaded = false;
     }
 
@@ -544,10 +554,16 @@ public class Main {
         }
 
         synchronized (scamUserIds) {
-            scamUserIds.addAll(users);
+            if (!users.isEmpty()) {
+                scamUserIds.clear();
+                scamUserIds.addAll(users);
+            }
         }
         synchronized (scamChatIds) {
-            scamChatIds.addAll(chats);
+            if (!chats.isEmpty()) {
+                scamChatIds.clear();
+                scamChatIds.addAll(chats);
+            }
         }
 
         try {
@@ -872,13 +888,32 @@ public class Main {
             if (set != null) {
                 hookRefs.addAll(set);
             }
+            final ThreadLocal<Object[]> dlgPrevPaint = new ThreadLocal<Object[]>();
             XC_MethodHook drawHook = new XC_MethodHook() {
                 @Override
                 public void beforeHookedMethod(MethodHookParam param) {
                     try {
                         long dialogId = currentDialogId(param.thisObject);
-                        if (dialogId != 0) {
-                            applyDialogCellColor(param.thisObject, dialogId);
+                        if (dialogId != 0 && (isScamUser(dialogId) || isScamChat(dialogId))) {
+                            Object nl = getField(param.thisObject, "nameLayout");
+                            if (nl instanceof StaticLayout) {
+                                StaticLayout sl = (StaticLayout) nl;
+                                int prevColor = sl.getPaint().getColor();
+                                dlgPrevPaint.set(new Object[]{sl, Integer.valueOf(prevColor)});
+                                sl.getPaint().setColor(Theme.getColor(Theme.key_text_RedRegular));
+                            }
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                }
+
+                @Override
+                public void afterHookedMethod(MethodHookParam param) {
+                    try {
+                        Object[] saved = dlgPrevPaint.get();
+                        if (saved != null) {
+                            dlgPrevPaint.remove();
+                            ((StaticLayout) saved[0]).getPaint().setColor(((Integer) saved[1]).intValue());
                         }
                     } catch (Throwable ignored) {
                     }
@@ -909,11 +944,32 @@ public class Main {
             if (set != null) {
                 hookRefs.addAll(set);
             }
+            final ThreadLocal<Object[]> chatPrevPaint = new ThreadLocal<Object[]>();
             XC_MethodHook drawHook = new XC_MethodHook() {
                 @Override
                 public void beforeHookedMethod(MethodHookParam param) {
                     try {
-                        applyChatNameColor(param.thisObject);
+                        Object cu = getField(param.thisObject, "currentUser");
+                        if (cu instanceof TLRPC.User && isScamUser(((TLRPC.User) cu).id)) {
+                            Object nl = getField(param.thisObject, "nameLayout");
+                            if (nl instanceof StaticLayout) {
+                                StaticLayout sl = (StaticLayout) nl;
+                                chatPrevPaint.set(new Object[]{sl, Integer.valueOf(sl.getPaint().getColor())});
+                                sl.getPaint().setColor(Theme.getColor(Theme.key_text_RedRegular));
+                            }
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                }
+
+                @Override
+                public void afterHookedMethod(MethodHookParam param) {
+                    try {
+                        Object[] saved = chatPrevPaint.get();
+                        if (saved != null) {
+                            chatPrevPaint.remove();
+                            ((StaticLayout) saved[0]).getPaint().setColor(((Integer) saved[1]).intValue());
+                        }
                     } catch (Throwable ignored) {
                     }
                 }
@@ -1178,7 +1234,7 @@ public class Main {
             return;
         }
         StaticLayout sl = (StaticLayout) layout;
-        synchronized (layoutScamMap) {
+        synchronized (nameOriginalColors) {
             if (Boolean.TRUE.equals(layoutScamMap.get(sl))) {
                 int red = Theme.getColor(Theme.key_text_RedRegular);
                 if (sl.getPaint().getColor() != red) {
@@ -1425,9 +1481,12 @@ public class Main {
 
     private static long userId(ProfileActivity act) {
         try {
-            Field f = act.getClass().getDeclaredField("userId");
-            f.setAccessible(true);
-            return f.getLong(act);
+            if (fProfileUserId == null) {
+                Field f = ProfileActivity.class.getDeclaredField("userId");
+                f.setAccessible(true);
+                fProfileUserId = f;
+            }
+            return fProfileUserId.getLong(act);
         } catch (Throwable ignored) {
             return 0;
         }
@@ -1435,7 +1494,8 @@ public class Main {
 
     private static int getIntField(Object obj, String name) {
         try {
-            return getField(obj, name) instanceof Number ? ((Number) getField(obj, name)).intValue() : -1;
+            Object val = getField(obj, name);
+            return val instanceof Number ? ((Number) val).intValue() : -1;
         } catch (Throwable ignored) {
             return -1;
         }
@@ -1443,28 +1503,50 @@ public class Main {
 
     private static void setIntField(Object obj, String name, int value) {
         try {
-            Field f = obj.getClass().getDeclaredField(name);
-            f.setAccessible(true);
-            f.setInt(obj, value);
+            Field f = resolveFieldCached(obj.getClass(), name);
+            if (f != null) {
+                f.setInt(obj, value);
+            }
         } catch (Throwable ignored) {
         }
+    }
+
+    private static Field resolveFieldCached(Class<?> cls, String name) {
+        if (cls == null || name == null) return null;
+        java.util.concurrent.ConcurrentHashMap<String, Object> m = fieldCache.get(cls);
+        if (m == null) {
+            m = new java.util.concurrent.ConcurrentHashMap<String, Object>();
+            java.util.concurrent.ConcurrentHashMap<String, Object> prev = fieldCache.putIfAbsent(cls, m);
+            if (prev != null) m = prev;
+        }
+        Object cached = m.get(name);
+        if (cached == NO_FIELD) return null;
+        if (cached instanceof Field) return (Field) cached;
+        Class<?> c = cls;
+        while (c != null) {
+            try {
+                Field f = c.getDeclaredField(name);
+                f.setAccessible(true);
+                m.put(name, f);
+                return f;
+            } catch (Throwable ignored) {
+                c = c.getSuperclass();
+            }
+        }
+        m.put(name, NO_FIELD);
+        return null;
     }
 
     private static Object getField(Object obj, String name) {
         if (obj == null) {
             return null;
         }
-        Class<?> c = obj.getClass();
-        while (c != null) {
-            try {
-                Field f = c.getDeclaredField(name);
-                f.setAccessible(true);
-                return f.get(obj);
-            } catch (Throwable ignored) {
-                c = c.getSuperclass();
-            }
+        try {
+            Field f = resolveFieldCached(obj.getClass(), name);
+            return f != null ? f.get(obj) : null;
+        } catch (Throwable ignored) {
+            return null;
         }
-        return null;
     }
 
     private static void setField(Object obj, String name, Object value) {
