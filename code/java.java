@@ -1,12 +1,27 @@
 package com.exteraplugins.scam_marker;
 
-import org.telegram.ui.ActionBar.AlertDialog;
+import android.app.Dialog;
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.content.res.ColorStateList;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.StaticLayout;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.HapticFeedbackConstants;
 import android.view.View;
+import android.view.ViewGroup;
+import android.view.Window;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import java.lang.reflect.Field;
@@ -26,11 +41,13 @@ import java.util.regex.Pattern;
 import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XposedBridge;
 
+import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.UserConfig;
+import org.telegram.messenger.browser.Browser;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.ui.ActionBar.Theme;
@@ -804,6 +821,10 @@ public class Main {
                         cell.setOnClickListener(new View.OnClickListener() {
                             @Override
                             public void onClick(View v) {
+                                try {
+                                    v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                                } catch (Throwable ignored) {
+                                }
                                 showScamDialog(v.getContext());
                             }
                         });
@@ -900,7 +921,7 @@ public class Main {
                                 StaticLayout sl = (StaticLayout) nl;
                                 int prevColor = sl.getPaint().getColor();
                                 dlgPrevPaint.set(new Object[]{sl, Integer.valueOf(prevColor)});
-                                sl.getPaint().setColor(Theme.getColor(Theme.key_text_RedRegular));
+                                sl.getPaint().setColor(getPalette(null).error);
                             }
                         }
                     } catch (Throwable ignored) {
@@ -955,7 +976,7 @@ public class Main {
                             if (nl instanceof StaticLayout) {
                                 StaticLayout sl = (StaticLayout) nl;
                                 chatPrevPaint.set(new Object[]{sl, Integer.valueOf(sl.getPaint().getColor())});
-                                sl.getPaint().setColor(Theme.getColor(Theme.key_text_RedRegular));
+                                sl.getPaint().setColor(getPalette(null).error);
                             }
                         }
                     } catch (Throwable ignored) {
@@ -1215,7 +1236,7 @@ public class Main {
                     nameOriginalColors.put(sl, orig);
                 }
                 layoutScamMap.put(sl, Boolean.TRUE);
-                int red = Theme.getColor(Theme.key_text_RedRegular);
+                int red = getPalette(null).error;
                 if (sl.getPaint().getColor() != red) {
                     sl.getPaint().setColor(red);
                 }
@@ -1236,7 +1257,7 @@ public class Main {
         StaticLayout sl = (StaticLayout) layout;
         synchronized (nameOriginalColors) {
             if (Boolean.TRUE.equals(layoutScamMap.get(sl))) {
-                int red = Theme.getColor(Theme.key_text_RedRegular);
+                int red = getPalette(null).error;
                 if (sl.getPaint().getColor() != red) {
                     sl.getPaint().setColor(red);
                 }
@@ -1364,14 +1385,251 @@ public class Main {
     }
 
     // ============================================================
-    // row visual + dialog
+    // Material Design 3 (M3 / Material You) Semantic Color Tokens
+    // ============================================================
+
+    private static volatile M3Palette sCachedPalette = null;
+    private static volatile boolean sCachedPaletteDark = false;
+
+    public static class M3Palette {
+        public final boolean dark;
+        public final int surface;
+        public final int surfaceContainerLow;
+        public final int surfaceContainer;
+        public final int surfaceContainerHigh;
+        public final int surfaceContainerHighest;
+
+        public final int primary;
+        public final int onPrimary;
+        public final int primaryContainer;
+        public final int onPrimaryContainer;
+
+        public final int secondaryContainer;
+        public final int onSecondaryContainer;
+
+        public final int onSurface;
+        public final int onSurfaceVariant;
+        public final int outline;
+        public final int outlineVariant;
+
+        // Harmonized M3 semantic error / warning tokens
+        public final int error;
+        public final int onError;
+        public final int errorContainer;
+        public final int onErrorContainer;
+
+        private static int getSysColor(Context ctx, String name, int fallback) {
+            if (ctx != null && Build.VERSION.SDK_INT >= 31) {
+                try {
+                    int id = ctx.getResources().getIdentifier(name, "color", "android");
+                    if (id != 0) {
+                        return ctx.getColor(id);
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+            return fallback;
+        }
+
+        private static int blend(int color1, int color2, float ratio) {
+            float inv = 1.0f - ratio;
+            int r = (int) (Color.red(color1) * inv + Color.red(color2) * ratio);
+            int g = (int) (Color.green(color1) * inv + Color.green(color2) * ratio);
+            int b = (int) (Color.blue(color1) * inv + Color.blue(color2) * ratio);
+            return Color.rgb(
+                    Math.min(255, Math.max(0, r)),
+                    Math.min(255, Math.max(0, g)),
+                    Math.min(255, Math.max(0, b))
+            );
+        }
+
+        public static M3Palette resolve(Context ctx) {
+            boolean isDark = Theme.isCurrentThemeDark();
+            M3Palette p = new M3Palette(ctx, isDark);
+            sCachedPalette = p;
+            sCachedPaletteDark = isDark;
+            return p;
+        }
+
+        private M3Palette(Context ctx, boolean isDark) {
+            this.dark = isDark;
+            if (isDark) {
+                int n900 = getSysColor(ctx, "system_neutral1_900", 0xFF191C20);
+                int n800 = getSysColor(ctx, "system_neutral1_800", 0xFF2E3135);
+                int n1000 = getSysColor(ctx, "system_neutral1_1000", 0xFF0C0E12);
+                int n100 = getSysColor(ctx, "system_neutral1_100", 0xFFE2E2E9);
+                int nv200 = getSysColor(ctx, "system_neutral2_200", 0xFFC4C6D0);
+                int nv400 = getSysColor(ctx, "system_neutral2_400", 0xFF8E9099);
+                int nv700 = getSysColor(ctx, "system_neutral2_700", 0xFF44474F);
+
+                this.surface = blend(n900, n1000, 0.55f);
+                this.surfaceContainerLow = blend(n900, n1000, 0.25f);
+                this.surfaceContainer = n900;
+                this.surfaceContainerHigh = blend(n900, n800, 0.45f);
+                this.surfaceContainerHighest = blend(n900, n800, 0.85f);
+
+                this.primary = getSysColor(ctx, "system_accent1_200", 0xFFB0C6FF);
+                this.onPrimary = getSysColor(ctx, "system_accent1_800", 0xFF002D6E);
+                this.primaryContainer = getSysColor(ctx, "system_accent1_700", 0xFF28437F);
+                this.onPrimaryContainer = getSysColor(ctx, "system_accent1_100", 0xFFD9E2FF);
+
+                this.secondaryContainer = getSysColor(ctx, "system_accent2_700", 0xFF3E4759);
+                this.onSecondaryContainer = getSysColor(ctx, "system_accent2_100", 0xFFDAE2F9);
+
+                this.onSurface = n100;
+                this.onSurfaceVariant = nv200;
+                this.outline = nv400;
+                this.outlineVariant = nv700;
+
+                this.error = 0xFFFF6E68;
+                this.onError = 0xFF410002;
+                this.errorContainer = 0xFF5B1615;
+                this.onErrorContainer = 0xFFFFDAD6;
+            } else {
+                int n10 = getSysColor(ctx, "system_neutral1_10", 0xFFFBFBFF);
+                int n50 = getSysColor(ctx, "system_neutral1_50", 0xFFF0F1F8);
+                int n100 = getSysColor(ctx, "system_neutral1_100", 0xFFE3E5EE);
+                int n900 = getSysColor(ctx, "system_neutral1_900", 0xFF1A1B20);
+                int nv700 = getSysColor(ctx, "system_neutral2_700", 0xFF45464F);
+                int nv500 = getSysColor(ctx, "system_neutral2_500", 0xFF757780);
+                int nv200 = getSysColor(ctx, "system_neutral2_200", 0xFFC5C6D0);
+
+                this.surface = blend(n10, n50, 0.25f);
+                this.surfaceContainerLow = blend(n10, n50, 0.55f);
+                this.surfaceContainer = n50;
+                this.surfaceContainerHigh = blend(n50, n100, 0.50f);
+                this.surfaceContainerHighest = n100;
+
+                this.primary = getSysColor(ctx, "system_accent1_600", 0xFF3E5AA9);
+                this.onPrimary = 0xFFFDFDFF;
+                this.primaryContainer = getSysColor(ctx, "system_accent1_100", 0xFFD9E2FF);
+                this.onPrimaryContainer = getSysColor(ctx, "system_accent1_900", 0xFF001945);
+
+                this.secondaryContainer = getSysColor(ctx, "system_accent2_100", 0xFFDAE2F9);
+                this.onSecondaryContainer = getSysColor(ctx, "system_accent2_900", 0xFF131C2B);
+
+                this.onSurface = n900;
+                this.onSurfaceVariant = nv700;
+                this.outline = nv500;
+                this.outlineVariant = nv200;
+
+                this.error = 0xFFBA1A1A;
+                this.onError = 0xFFFDFDFF;
+                this.errorContainer = 0xFFFFDAD6;
+                this.onErrorContainer = 0xFF410002;
+            }
+        }
+    }
+
+    private static M3Palette getPalette(Context ctx) {
+        boolean isDark = Theme.isCurrentThemeDark();
+        M3Palette p = sCachedPalette;
+        if (p == null || sCachedPaletteDark != isDark) {
+            Context c = ctx != null ? ctx : ApplicationLoader.applicationContext;
+            p = M3Palette.resolve(c);
+        }
+        return p;
+    }
+
+    public static Drawable createM3Ripple(int bgColor, int rippleColor, float topRadiusDp, float bottomRadiusDp, int strokeColor) {
+        float tR = AndroidUtilities.dp(topRadiusDp);
+        float bR = AndroidUtilities.dp(bottomRadiusDp);
+        float[] radii = new float[] { tR, tR, tR, tR, bR, bR, bR, bR };
+
+        GradientDrawable content = new GradientDrawable();
+        content.setColor(bgColor);
+        content.setCornerRadii(radii);
+        if (strokeColor != 0) {
+            content.setStroke(AndroidUtilities.dp(1), strokeColor);
+        }
+
+        GradientDrawable mask = new GradientDrawable();
+        mask.setColor(0xFFFFFFFF);
+        mask.setCornerRadii(radii);
+
+        return new RippleDrawable(ColorStateList.valueOf(rippleColor), content, mask);
+    }
+
+    public static GradientDrawable createM3Shape(int bgColor, float topRadiusDp, float bottomRadiusDp, int strokeColor) {
+        float tR = AndroidUtilities.dp(topRadiusDp);
+        float bR = AndroidUtilities.dp(bottomRadiusDp);
+        GradientDrawable gd = new GradientDrawable();
+        gd.setColor(bgColor);
+        gd.setCornerRadii(new float[] { tR, tR, tR, tR, bR, bR, bR, bR });
+        if (strokeColor != 0) {
+            gd.setStroke(AndroidUtilities.dp(1), strokeColor);
+        }
+        return gd;
+    }
+
+    private static TextView createM3PillButton(Context ctx, String text, int bgColor, int fgColor, int strokeColor, final View.OnClickListener listener) {
+        TextView btn = new TextView(ctx);
+        btn.setText(text);
+        btn.setAllCaps(false);
+        btn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
+        btn.setTypeface(Typeface.DEFAULT_BOLD);
+        btn.setTextColor(fgColor);
+        btn.setGravity(Gravity.CENTER);
+        int rippleColor = (fgColor & 0x00FFFFFF) | 0x2A000000;
+        btn.setBackground(createM3Ripple(bgColor, rippleColor, 999, 999, strokeColor));
+        btn.setPadding(AndroidUtilities.dp(20), AndroidUtilities.dp(12), AndroidUtilities.dp(20), AndroidUtilities.dp(12));
+        btn.setClickable(true);
+        btn.setFocusable(true);
+        if (Build.VERSION.SDK_INT >= 21) {
+            btn.setElevation(0f);
+            btn.setStateListAnimator(null);
+        }
+        btn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                try {
+                    v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                } catch (Throwable ignored) {
+                }
+                if (listener != null) {
+                    listener.onClick(v);
+                }
+            }
+        });
+        return btn;
+    }
+
+    private static Dialog createM3DialogShell(Context ctx, View cardView) {
+        Dialog dialog = new Dialog(ctx);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        dialog.setCanceledOnTouchOutside(true);
+
+        FrameLayout outer = new FrameLayout(ctx);
+        outer.setPadding(AndroidUtilities.dp(20), AndroidUtilities.dp(16), AndroidUtilities.dp(20), AndroidUtilities.dp(16));
+        FrameLayout.LayoutParams cardLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        cardLp.gravity = Gravity.CENTER;
+        outer.addView(cardView, cardLp);
+
+        dialog.setContentView(outer);
+        Window w = dialog.getWindow();
+        if (w != null) {
+            w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            int screenW = ctx.getResources().getDisplayMetrics().widthPixels;
+            int maxW = AndroidUtilities.dp(380);
+            int targetW = Math.min(screenW, maxW);
+            w.setLayout(targetW, ViewGroup.LayoutParams.WRAP_CONTENT);
+            w.setDimAmount(0.55f);
+        }
+        return dialog;
+    }
+
+    // ============================================================
+    // row visual + M3 dialogs
     // ============================================================
 
     private static void setTitleColor(TextDetailCell cell) {
         try {
             TextView tv = (TextView) publicField(cell, "textView");
             if (tv != null) {
-                tv.setTextColor(Theme.getColor(Theme.key_text_RedRegular));
+                tv.setTextColor(getPalette(cell.getContext()).error);
             }
         } catch (Throwable ignored) {
         }
@@ -1381,61 +1639,207 @@ public class Main {
         try {
             TextView tv = (TextView) publicField(cell, "valueTextView");
             if (tv != null) {
-                tv.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText2));
+                tv.setTextColor(getPalette(cell.getContext()).onSurfaceVariant);
             }
         } catch (Throwable ignored) {
         }
     }
 
-    private static void showScamDialog(Context ctx) {
+    private static void showScamDialog(final Context ctx) {
+        if (ctx == null) {
+            return;
+        }
         try {
-            String title = S("🚫 Пользователь в списке скамеров", "🚫 User is on the scam list");
-            String msg = S(
-                    "Этот пользователь находится в базе распространителей вредоносных плагинов.\n\nДанные с канала @exteragram_pidors:\n" + CHANNEL_LINK,
-                    "This user is on the database of malicious plugin distributors.\n\nData from @exteragram_pidors channel:\n" + CHANNEL_LINK);
-            new AlertDialog.Builder(ctx)
-                    .setTitle(title)
-                    .setMessage(msg)
-                    .setPositiveButton(S("ОК", "OK"), null)
-                    .show();
+            final M3Palette pal = M3Palette.resolve(ctx);
+
+            LinearLayout card = new LinearLayout(ctx);
+            card.setOrientation(LinearLayout.VERTICAL);
+            card.setBackground(createM3Shape(pal.surfaceContainerHigh, 28, 28, pal.dark ? pal.outlineVariant : 0));
+            card.setPadding(AndroidUtilities.dp(24), AndroidUtilities.dp(24), AndroidUtilities.dp(24), AndroidUtilities.dp(22));
+            if (Build.VERSION.SDK_INT >= 21) {
+                card.setElevation(0f);
+            }
+
+            // M3 Status Pill Badge
+            TextView badge = new TextView(ctx);
+            badge.setText(S("Скамер из базы", "Scam Database"));
+            badge.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
+            badge.setTypeface(Typeface.DEFAULT_BOLD);
+            badge.setTextColor(pal.onErrorContainer);
+            badge.setBackground(createM3Shape(pal.errorContainer, 999, 999, 0));
+            badge.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(5), AndroidUtilities.dp(12), AndroidUtilities.dp(5));
+            LinearLayout.LayoutParams badgeLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+            );
+            badgeLp.bottomMargin = AndroidUtilities.dp(14);
+            card.addView(badge, badgeLp);
+
+            // Headline
+            TextView titleTv = new TextView(ctx);
+            titleTv.setText(S("Пользователь в списке скамеров", "User is on the scam list"));
+            titleTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 20);
+            titleTv.setTypeface(Typeface.DEFAULT_BOLD);
+            titleTv.setTextColor(pal.onSurface);
+            LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+            );
+            titleLp.bottomMargin = AndroidUtilities.dp(10);
+            card.addView(titleTv, titleLp);
+
+            // Description
+            TextView msgTv = new TextView(ctx);
+            msgTv.setText(S(
+                    "Этот пользователь находится в базе распространителей вредоносных плагинов.",
+                    "This user is on the database of malicious plugin distributors."
+            ));
+            msgTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
+            msgTv.setTextColor(pal.onSurfaceVariant);
+            msgTv.setLineSpacing(AndroidUtilities.dp(3), 1.0f);
+            LinearLayout.LayoutParams msgLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+            );
+            msgLp.bottomMargin = AndroidUtilities.dp(16);
+            card.addView(msgTv, msgLp);
+
+            final Dialog[] dialogRef = new Dialog[1];
+
+            // Tonal Source Info Card (20dp rounded, clickable ripple)
+            LinearLayout sourceCard = new LinearLayout(ctx);
+            sourceCard.setOrientation(LinearLayout.VERTICAL);
+            int sourceRipple = (pal.onSurface & 0x00FFFFFF) | 0x1A000000;
+            sourceCard.setBackground(createM3Ripple(pal.surfaceContainer, sourceRipple, 20, 20, 0));
+            sourceCard.setPadding(AndroidUtilities.dp(16), AndroidUtilities.dp(14), AndroidUtilities.dp(16), AndroidUtilities.dp(14));
+            sourceCard.setClickable(true);
+            sourceCard.setFocusable(true);
+            sourceCard.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    try {
+                        v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                    } catch (Throwable ignored) {
+                    }
+                    if (dialogRef[0] != null) {
+                        dialogRef[0].dismiss();
+                    }
+                    try {
+                        Browser.openUrl(ctx, CHANNEL_LINK);
+                    } catch (Throwable ignored) {
+                    }
+                }
+            });
+
+            TextView srcLabel = new TextView(ctx);
+            srcLabel.setText(S("Источник данных", "Data source"));
+            srcLabel.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
+            srcLabel.setTextColor(pal.onSurfaceVariant);
+            sourceCard.addView(srcLabel);
+
+            TextView srcChannel = new TextView(ctx);
+            srcChannel.setText("@" + CHANNEL_USERNAME);
+            srcChannel.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15);
+            srcChannel.setTypeface(Typeface.DEFAULT_BOLD);
+            srcChannel.setTextColor(pal.primary);
+            LinearLayout.LayoutParams chLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+            );
+            chLp.topMargin = AndroidUtilities.dp(2);
+            sourceCard.addView(srcChannel, chLp);
+
+            TextView srcLink = new TextView(ctx);
+            srcLink.setText(CHANNEL_LINK);
+            srcLink.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
+            srcLink.setTextColor(pal.onSurfaceVariant);
+            LinearLayout.LayoutParams linkLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+            );
+            linkLp.topMargin = AndroidUtilities.dp(2);
+            sourceCard.addView(srcLink, linkLp);
+
+            LinearLayout.LayoutParams srcCardLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+            );
+            srcCardLp.bottomMargin = AndroidUtilities.dp(20);
+            card.addView(sourceCard, srcCardLp);
+
+            // Action Row: Tonal Open Channel + Filled OK pill buttons
+            LinearLayout actions = new LinearLayout(ctx);
+            actions.setOrientation(LinearLayout.HORIZONTAL);
+            actions.setGravity(Gravity.END);
+
+            TextView btnOpen = createM3PillButton(
+                    ctx,
+                    S("Канал", "Channel"),
+                    pal.secondaryContainer,
+                    pal.onSecondaryContainer,
+                    0,
+                    new View.OnClickListener() {
+                        @Override
+                        public void onClick(View v) {
+                            if (dialogRef[0] != null) {
+                                dialogRef[0].dismiss();
+                            }
+                            try {
+                                Browser.openUrl(ctx, CHANNEL_LINK);
+                            } catch (Throwable ignored) {
+                            }
+                        }
+                    }
+            );
+            LinearLayout.LayoutParams openLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+            );
+            openLp.rightMargin = AndroidUtilities.dp(8);
+            actions.addView(btnOpen, openLp);
+
+            TextView btnOk = createM3PillButton(
+                    ctx,
+                    S("Понятно", "OK"),
+                    pal.primary,
+                    pal.onPrimary,
+                    0,
+                    new View.OnClickListener() {
+                        @Override
+                        public void onClick(View v) {
+                            if (dialogRef[0] != null) {
+                                dialogRef[0].dismiss();
+                            }
+                        }
+                    }
+            );
+            actions.addView(btnOk, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+            ));
+
+            card.addView(actions, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+            ));
+
+            Dialog dialog = createM3DialogShell(ctx, card);
+            dialogRef[0] = dialog;
+            dialog.show();
         } catch (Throwable t) {
             log("showScamDialog error: " + t);
         }
     }
 
     private static void showScamWarningPM(final Context ctx, final long dialogId) {
-        if (ctx == null || isWarningMuted(dialogId)) {
-            return;
-        }
-        new Handler(Looper.getMainLooper()).post(new Runnable() {
-            @Override
-            public void run() {
-                try {
-                    if (isWarningMuted(dialogId)) {
-                        return;
-                    }
-                    String title = S("⚠️ Осторожно!", "⚠️ Be careful!");
-                    String msg = S("Вы собираетесь начать общение с человеком из скам-базы плагинмейкеров ExteraGram.\n\nБудьте осторожны и не доверяйте ему.",
-                            "You are about to start a conversation with a person from the ExteraGram plugin maker scam database.\n\nBe careful and do not trust them.");
-                    new AlertDialog.Builder(ctx)
-                            .setTitle(title)
-                            .setMessage(msg)
-                            .setPositiveButton(S("Понятно", "Got it"), null)
-                            .setNegativeButton(S("Не показывать здесь", "Don't show here"), new AlertDialog.OnButtonClickListener() {
-                                @Override
-                                public void onClick(AlertDialog dialog, int which) {
-                                    muteWarningForChat(dialogId);
-                                }
-                            })
-                            .show();
-                } catch (Throwable t) {
-                    log("showScamWarningPM error: " + t);
-                }
-            }
-        });
+        showM3WarningDialog(ctx, dialogId, false);
     }
 
     private static void showScamWarningGroup(final Context ctx, final long dialogId) {
+        showM3WarningDialog(ctx, dialogId, true);
+    }
+
+    private static void showM3WarningDialog(final Context ctx, final long dialogId, final boolean isGroup) {
         if (ctx == null || isWarningMuted(dialogId)) {
             return;
         }
@@ -1446,22 +1850,128 @@ public class Main {
                     if (isWarningMuted(dialogId)) {
                         return;
                     }
-                    String title = S("⚠️ Осторожно!", "⚠️ Be careful!");
-                    String msg = S("В этом чате есть пользователи из скам-базы плагинмейкеров ExteraGram.\n\nБудьте осторожны и не доверяйте им.",
-                            "There are users from the ExteraGram plugin maker scam database in this chat.\n\nBe careful and do not trust them.");
-                    new AlertDialog.Builder(ctx)
-                            .setTitle(title)
-                            .setMessage(msg)
-                            .setPositiveButton(S("Понятно", "Got it"), null)
-                            .setNegativeButton(S("Не показывать здесь", "Don't show here"), new AlertDialog.OnButtonClickListener() {
+                    final M3Palette pal = M3Palette.resolve(ctx);
+
+                    LinearLayout card = new LinearLayout(ctx);
+                    card.setOrientation(LinearLayout.VERTICAL);
+                    card.setBackground(createM3Shape(pal.surfaceContainerHigh, 28, 28, pal.dark ? pal.outlineVariant : 0));
+                    card.setPadding(AndroidUtilities.dp(24), AndroidUtilities.dp(24), AndroidUtilities.dp(24), AndroidUtilities.dp(22));
+                    if (Build.VERSION.SDK_INT >= 21) {
+                        card.setElevation(0f);
+                    }
+
+                    // M3 Error Pill Badge
+                    TextView badge = new TextView(ctx);
+                    badge.setText(isGroup
+                            ? S("Предупреждение · Чат", "Warning · Group")
+                            : S("Предупреждение · ЛС", "Warning · Direct"));
+                    badge.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
+                    badge.setTypeface(Typeface.DEFAULT_BOLD);
+                    badge.setTextColor(pal.onErrorContainer);
+                    badge.setBackground(createM3Shape(pal.errorContainer, 999, 999, 0));
+                    badge.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(5), AndroidUtilities.dp(12), AndroidUtilities.dp(5));
+                    LinearLayout.LayoutParams badgeLp = new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT
+                    );
+                    badgeLp.bottomMargin = AndroidUtilities.dp(14);
+                    card.addView(badge, badgeLp);
+
+                    // Headline
+                    TextView titleTv = new TextView(ctx);
+                    titleTv.setText(S("Осторожно!", "Be careful!"));
+                    titleTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 20);
+                    titleTv.setTypeface(Typeface.DEFAULT_BOLD);
+                    titleTv.setTextColor(pal.onSurface);
+                    LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT
+                    );
+                    titleLp.bottomMargin = AndroidUtilities.dp(12);
+                    card.addView(titleTv, titleLp);
+
+                    // Tonal Warning Body Card (20dp rounded)
+                    LinearLayout bodyCard = new LinearLayout(ctx);
+                    bodyCard.setOrientation(LinearLayout.VERTICAL);
+                    bodyCard.setBackground(createM3Shape(pal.surfaceContainer, 20, 20, 0));
+                    bodyCard.setPadding(AndroidUtilities.dp(16), AndroidUtilities.dp(14), AndroidUtilities.dp(16), AndroidUtilities.dp(14));
+
+                    TextView msgTv = new TextView(ctx);
+                    if (isGroup) {
+                        msgTv.setText(S(
+                                "В этом чате есть пользователи из скам-базы плагинмейкеров ExteraGram.\n\nБудьте осторожны и не доверяйте им.",
+                                "There are users from the ExteraGram plugin maker scam database in this chat.\n\nBe careful and do not trust them."
+                        ));
+                    } else {
+                        msgTv.setText(S(
+                                "Вы собираетесь начать общение с человеком из скам-базы плагинмейкеров ExteraGram.\n\nБудьте осторожны и не доверяйте ему.",
+                                "You are about to start a conversation with a person from the ExteraGram plugin maker scam database.\n\nBe careful and do not trust them."
+                        ));
+                    }
+                    msgTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
+                    msgTv.setTextColor(pal.onSurface);
+                    msgTv.setLineSpacing(AndroidUtilities.dp(3), 1.0f);
+                    bodyCard.addView(msgTv);
+
+                    LinearLayout.LayoutParams bodyLp = new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT
+                    );
+                    bodyLp.bottomMargin = AndroidUtilities.dp(18);
+                    card.addView(bodyCard, bodyLp);
+
+                    final Dialog[] dialogRef = new Dialog[1];
+
+                    // Primary Filled Pill ("Понятно" / "Got it")
+                    TextView btnGotIt = createM3PillButton(
+                            ctx,
+                            S("Понятно", "Got it"),
+                            pal.error,
+                            pal.onError,
+                            0,
+                            new View.OnClickListener() {
                                 @Override
-                                public void onClick(AlertDialog dialog, int which) {
-                                    muteWarningForChat(dialogId);
+                                public void onClick(View v) {
+                                    if (dialogRef[0] != null) {
+                                        dialogRef[0].dismiss();
+                                    }
                                 }
-                            })
-                            .show();
+                            }
+                    );
+                    LinearLayout.LayoutParams primaryLp = new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT
+                    );
+                    primaryLp.bottomMargin = AndroidUtilities.dp(8);
+                    card.addView(btnGotIt, primaryLp);
+
+                    // Secondary Tonal Pill ("Не показывать здесь" / "Don't show here")
+                    TextView btnMute = createM3PillButton(
+                            ctx,
+                            S("Не показывать здесь", "Don't show here"),
+                            pal.surfaceContainerHighest,
+                            pal.onSurfaceVariant,
+                            0,
+                            new View.OnClickListener() {
+                                @Override
+                                public void onClick(View v) {
+                                    muteWarningForChat(dialogId);
+                                    if (dialogRef[0] != null) {
+                                        dialogRef[0].dismiss();
+                                    }
+                                }
+                            }
+                    );
+                    card.addView(btnMute, new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT
+                    ));
+
+                    Dialog dialog = createM3DialogShell(ctx, card);
+                    dialogRef[0] = dialog;
+                    dialog.show();
                 } catch (Throwable t) {
-                    log("showScamWarningGroup error: " + t);
+                    log("showM3WarningDialog error: " + t);
                 }
             }
         });
