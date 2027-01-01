@@ -55,6 +55,15 @@ import org.telegram.ui.Cells.TextDetailCell;
 import org.telegram.ui.ProfileActivity;
 
 public class Main {
+    private static volatile java.lang.reflect.Method sMcGetUser;
+    private static Object getUserCompat(MessagesController mc, long id) {
+        if (mc == null) return null;
+        try {
+            if (sMcGetUser == null) sMcGetUser = MessagesController.class.getMethod("getUser", Long.class);
+            return sMcGetUser.invoke(mc, Long.valueOf(id));
+        } catch (Throwable ignored) {}
+        return null;
+    }
 
     private static final String TAG = "ScamMarker";
     private static final String CHANNEL_USERNAME = "exteragram_pidors";
@@ -68,9 +77,16 @@ public class Main {
     private static final String DIALOG_CELL_NAME = "org.telegram.ui.Cells.DialogCell";
     private static final String CHAT_MSG_CELL_NAME = "org.telegram.ui.Cells.ChatMessageCell";
 
-    private static final String CLS_RESOLVE_USERNAME = "org.telegram.tgnet.TLRPC$TL_contacts_resolveUsername";
-    private static final String CLS_GET_HISTORY = "org.telegram.tgnet.TLRPC$TL_messages_getHistory";
-    private static final String CLS_INPUT_PEER_CHANNEL = "org.telegram.tgnet.TLRPC$TL_inputPeerChannel";
+    private static final String CLS_RESOLVE_USERNAME = resolveTlName("org.telegram.tlgen.TLMethod_contacts_resolveUsername", "org.telegram.tgnet.TLRPC$TL_contacts_resolveUsername");
+    private static final String CLS_GET_HISTORY = resolveTlName("org.telegram.tlgen.TLMethod_messages_getHistory", "org.telegram.tgnet.TLRPC$TL_messages_getHistory");
+    private static final String CLS_INPUT_PEER_CHANNEL = resolveTlName("org.telegram.tlgen.TLGen_InputPeer_inputPeerChannel", "org.telegram.tgnet.TLRPC$TL_inputPeerChannel");
+
+    private static String resolveTlName(String... names) {
+        for (String n : names) {
+            try { Class.forName(n); return n; } catch (Throwable ignored) {}
+        }
+        return names[names.length - 1];
+    }
 
     private static final Pattern ID_PATTERN = Pattern.compile("(?:^|[\\s🛑:–—=(]|^id:?|^ид:?)(?:id[:=\\s]*)?(\\d{6,12})(?=[\\s.,;:!?)\\]]|$)", Pattern.CASE_INSENSITIVE | Pattern.MULTILINE);
     private static final Pattern USER_URL_PATTERN = Pattern.compile("tg://user\\?id=(\\d{5,12})", Pattern.CASE_INSENSITIVE);
@@ -516,7 +532,14 @@ public class Main {
                 log("sendRequest: ConnectionsManager is null");
                 return;
             }
-            Method m = cm.getClass().getMethod("sendRequest", Class.forName("org.telegram.tgnet.TLObject"), rdCls);
+            Method m = null;
+            for (Method cand : cm.getClass().getMethods()) {
+                if ("sendRequest".equals(cand.getName()) && cand.getParameterTypes().length == 2 && cand.getParameterTypes()[1] == rdCls) {
+                    m = cand;
+                    break;
+                }
+            }
+            if (m == null) { log("sendRequest: method not found"); return; }
             m.invoke(cm, req, delegate);
         } catch (Throwable t) {
             log("sendRequest error: " + t);
@@ -647,10 +670,10 @@ public class Main {
                 public void afterHookedMethod(MethodHookParam param) {
                     try {
                         Object res = param.getResult();
-                        if (res instanceof TLRPC.User) {
-                            TLRPC.User u = (TLRPC.User) res;
-                            if (isScamUser(u.id)) {
-                                u.scam = true;
+                        if (isUserObj(res)) {
+                            long uid = getObjLong(res, "id");
+                            if (isScamUser(uid)) {
+                                setObjBool(res, "scam", true);
                             }
                         }
                     } catch (Throwable ignored) {
@@ -680,9 +703,9 @@ public class Main {
                         if (isScamUser(uid)) {
                             MessagesController mc = act.getMessagesController();
                             if (mc != null) {
-                                TLRPC.User u = mc.getUser(Long.valueOf(uid));
+                                Object u = getUserCompat(mc, uid);
                                 if (u != null) {
-                                    u.scam = true;
+                                    setObjBool(u, "scam", true);
                                 }
                             }
                         }
@@ -712,9 +735,9 @@ public class Main {
                             st.userId = uid;
                             MessagesController mc = act.getMessagesController();
                             if (mc != null) {
-                                TLRPC.User u = mc.getUser(Long.valueOf(uid));
+                                Object u = getUserCompat(mc, uid);
                                 if (u != null) {
-                                    u.scam = true;
+                                    setObjBool(u, "scam", true);
                                 }
                             }
                         }
@@ -971,7 +994,7 @@ public class Main {
                 public void beforeHookedMethod(MethodHookParam param) {
                     try {
                         Object cu = getField(param.thisObject, "currentUser");
-                        if (cu instanceof TLRPC.User && isScamUser(((TLRPC.User) cu).id)) {
+                        if (isUserObj(cu) && isScamUser(getObjLong(cu, "id"))) {
                             Object nl = getField(param.thisObject, "nameLayout");
                             if (nl instanceof StaticLayout) {
                                 StaticLayout sl = (StaticLayout) nl;
@@ -2182,6 +2205,38 @@ public class Main {
             }
         }
         android.util.Log.d(TAG, s);
+    }
+
+    private static boolean isUserObj(Object o) {
+        if (o == null) return false;
+        String n = o.getClass().getName();
+        return n.contains("TLGen_User") || n.contains("TLRPC$User") || n.contains("TLRPC$TL_user");
+    }
+
+    private static long getObjLong(Object o, String name) {
+        if (o == null) return 0L;
+        try {
+            Object v = getField(o, name);
+            if (v instanceof Number) return ((Number) v).longValue();
+        } catch (Throwable ignored) {}
+        return 0L;
+    }
+
+    private static void setObjBool(Object o, String name, boolean value) {
+        if (o == null) return;
+        try {
+            Class<?> c = o.getClass();
+            while (c != null && c != Object.class) {
+                try {
+                    java.lang.reflect.Field f = c.getDeclaredField(name);
+                    f.setAccessible(true);
+                    f.setBoolean(o, value);
+                    return;
+                } catch (NoSuchFieldException ignored) {
+                    c = c.getSuperclass();
+                }
+            }
+        } catch (Throwable ignored) {}
     }
 
     private static String logBuffer() {

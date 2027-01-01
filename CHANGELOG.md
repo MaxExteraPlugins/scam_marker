@@ -1,3 +1,15 @@
+## v2.4.6
+• убрано предупреждение `Deprecated TL class` для `TL_contacts_resolveUsername` в Python-части на exteraGram 13.5.0 (`TLMethod_contacts_resolveUsername` с fallback)
+
+## v2.4.5
+• обновлены `Class.forName`-имена (`TL_contacts_resolveUsername`, `TL_messages_getHistory`, `TL_inputPeerChannel`) и вызов `sendRequest` под `org.telegram.tlgen.*` и `TLMethod<?>` в exteraGram / AyuGram 13.5.0
+
+## v2.4.4
+• исправлен потенциальный `NoSuchMethodError` на `MessagesController.getUser` в exteraGram / AyuGram 13.5.0 (вызов переведён на рефлексию)
+
+## v2.4.3
+• добавлена совместимость с exteraGram / AyuGram 13.5.0 (убрана прямая зависимость от `TLRPC.User`, поддержка `TLGen_User`)
+
 ## v2.4.2
 • обновлена минимальная поддерживаемая версия до 13.1.1
 • ссылки автора и кнопка исходного кода теперь встроены в плагин без фоновой загрузки из сети
